@@ -1,126 +1,115 @@
-
-import json
-import os
 import warnings
+warnings.filterwarnings("ignore")
 
+import os
+import json
 import joblib
-import matplotlib.pyplot as plt
 import mlflow
 import mlflow.sklearn
+
 import pandas as pd
+from sklearn.model_selection import train_test_split
+
+import matplotlib.pyplot as plt
 
 from sklearn.ensemble import RandomForestClassifier
+# from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import RandomizedSearchCV
+
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
     recall_score,
     f1_score,
+    roc_auc_score,
     confusion_matrix,
     ConfusionMatrixDisplay,
-    classification_report,
+    classification_report
 )
-from sklearn.model_selection import train_test_split
-
-warnings.filterwarnings("ignore")
-
-# =====================================================
-# Konstanta
-# =====================================================
-
-DATASET_PATH = "dataset/preprocessed_diabetes_data.csv"
-TARGET = "Diabetes"
-RANDOM_STATE = 42
-ARTIFACT_DIR = "artifacts"
 
 # =====================================================
 # MLflow Configuration
 # =====================================================
 
-# Untuk MLflow lokal
-# mlflow.set_tracking_uri("file:./mlruns")
+mlflow.set_tracking_uri("http://127.0.0.1:5000/")
+# mlflow.set_tracking_uri("sqlite:///mlflow.db")
 
-# Jika menggunakan MLflow Server, gunakan baris berikut
-mlflow.set_tracking_uri("http://127.0.0.1:5000")
-
-mlflow.set_experiment("Workflow_Diabetes_Experiment")
-
-mlflow.sklearn.autolog()
-
-# =====================================================
-# Utility
-# =====================================================
-
-def create_folder():
-    os.makedirs(ARTIFACT_DIR, exist_ok=True)
-
+mlflow.set_experiment("RandomForest_Hyperparameter_Tuning")
 
 # =====================================================
 # Load Dataset
 # =====================================================
 
-def load_dataset():
-    print("=" * 60)
-    print("Loading Dataset")
-    print("=" * 60)
+df = pd.read_csv("dataset/preprocessed_diabetes_data.csv")
 
-    if not os.path.exists(DATASET_PATH):
-        raise FileNotFoundError(
-            f"Dataset tidak ditemukan: {DATASET_PATH}"
-        )
+# Nama kolom target
+TARGET = "Diabetes"
 
-    df = pd.read_csv(DATASET_PATH)
-    print(f"Dataset Shape : {df.shape}")
+# Pisahkan fitur dan target
+X = df.drop(columns=[TARGET])
+y = df[TARGET]
 
-    return df
+# Split dataset menjadi data latih dan data uji
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42,
+    stratify=y
+)
 
+print(f"Jumlah data latih : {X_train.shape}")
+print(f"Jumlah data uji   : {X_test.shape}")
+
+print(df["Diabetes"].value_counts())
+print(df["Diabetes"].value_counts(normalize=True))
 
 # =====================================================
-# Split Dataset
+# Hyperparameter
 # =====================================================
 
-def split_dataset(df):
-    X = df.drop(columns=[TARGET])
-    y = df[TARGET]
+param_grid = {
+    "n_estimators": [100, 200],
+    "max_depth": [10, 20, None],
+    "min_samples_split": [2, 5],
+    "min_samples_leaf": [1, 2],
+    "criterion": ["gini", "entropy"]
+}
 
-    return train_test_split(
-        X,
-        y,
-        test_size=0.20,
-        random_state=RANDOM_STATE,
-        stratify=y,
+# =====================================================
+# MLflow Run
+# =====================================================
+
+with mlflow.start_run():
+    param_dist = {
+        "n_estimators": [100, 200],
+        "max_depth": [10, 20, None],
+        "min_samples_split": [2, 5],
+        "min_samples_leaf": [1, 2],
+        "criterion": ["gini", "entropy"],
+        "max_features":["sqrt","log2",None]
+    }
+
+    search = RandomizedSearchCV(
+        estimator=RandomForestClassifier(random_state=42, oob_score=True),
+        param_distributions=param_dist,
+        n_iter=20,
+        cv=3,
+        scoring="roc_auc",
+        random_state=42,
+        n_jobs=1,
+        verbose=2
     )
 
+    search.fit(X_train,y_train)
+    
+    best_model = search.best_estimator_
+    prediction = best_model.predict(X_test)
+    probability = best_model.predict_proba(X_test)[:,1]
+    print(best_model.oob_score_)
 
-# =====================================================
-# Build Model
-# =====================================================
+    accuracy = accuracy_score(y_test,prediction)
 
-def build_model():
-    return RandomForestClassifier(
-        n_estimators=200,
-        max_depth=10,
-        random_state=RANDOM_STATE,
-        n_jobs=-1
-    )
-
-
-# =====================================================
-# Training
-# =====================================================
-
-def train(model, X_train, y_train):
-    model.fit(X_train, y_train)
-
-    return model
-
-
-# =====================================================
-# Evaluation
-# =====================================================
-
-def evaluate(model, X_test, y_test):
-    prediction = model.predict(X_test)
-    accuracy = accuracy_score(y_test, prediction)
     precision = precision_score(
         y_test,
         prediction,
@@ -139,144 +128,120 @@ def evaluate(model, X_test, y_test):
         average="weighted"
     )
 
-    print("\nClassification Report\n")
-
-    print(
-        classification_report(
-            y_test,
-            prediction
-        )
+    roc = roc_auc_score(
+        y_test,
+        probability
     )
+
+    # ==========================================
+    # Manual Logging Parameter
+    # ==========================================
+
+    mlflow.log_params(search.best_params_)
+    mlflow.log_param("cv",3)
+    mlflow.log_param("scoring","accuracy")
+
+    # ==========================================
+    # Manual Logging Metrics
+    # ==========================================
+
+    mlflow.log_metric("oob_score", best_model.oob_score_)
+    mlflow.log_metric("accuracy",accuracy)
+    mlflow.log_metric("precision",precision)
+    mlflow.log_metric("recall",recall)
+    mlflow.log_metric("f1_score",f1)
+    mlflow.log_metric("roc_auc",roc)
+    mlflow.log_metric(
+        "best_cv_score",
+        search.best_score_
+    )
+
+    # ==========================================
+    # Save Artifact
+    # ==========================================
+
+    os.makedirs("artifacts",exist_ok=True)
+    cm = confusion_matrix(
+        y_test,
+        prediction
+    )
+
+    disp = ConfusionMatrixDisplay(cm)
+    disp.plot()
+
+    plt.savefig(
+        "artifacts/confusion_matrix.png"
+    )
+
+    plt.close()
+
+    with open(
+        "artifacts/classification_report.txt",
+        "w"
+    ) as f:
+        f.write(
+            classification_report(
+                y_test,
+                prediction
+            )
+        )
 
     metrics = {
-        "accuracy": accuracy,
-        "precision": precision,
-        "recall": recall,
-        "f1_score": f1
+        "accuracy":accuracy,
+        "precision":precision,
+        "recall":recall,
+        "f1_score":f1,
+        "roc_auc":roc,
+        "best_cv_score":search.best_score_
     }
 
-    return prediction, metrics
-
-# =====================================================
-# Save Metrics
-# =====================================================
-
-def save_metrics(metrics):
-    filepath = os.path.join(
-        ARTIFACT_DIR,
-        "metrics.json"
-    )
-
-    with open(filepath, "w") as f:
+    with open(
+        "artifacts/metrics.json",
+        "w"
+    ) as f:
         json.dump(
             metrics,
             f,
             indent=4
         )
 
-    return filepath
-
-
-# =====================================================
-# Save Model
-# =====================================================
-
-def save_model(model):
-    filepath = os.path.join(
-        ARTIFACT_DIR,
-        "model.pkl"
-    )
-
     joblib.dump(
-        model,
-        filepath
+        best_model,
+        "artifacts/model.pkl"
     )
 
-    return filepath
+    # ==========================================
+    # Manual Artifact Logging
+    # ==========================================
 
-
-# =====================================================
-# Save Confusion Matrix
-# =====================================================
-
-def save_confusion_matrix(y_test, prediction):
-    cm = confusion_matrix(
-        y_test,
-        prediction
+    mlflow.log_artifact(
+        "artifacts/confusion_matrix.png"
     )
 
-    disp = ConfusionMatrixDisplay(
-        confusion_matrix=cm
+    mlflow.log_artifact(
+        "artifacts/classification_report.txt"
     )
 
-    disp.plot()
-
-    filepath = os.path.join(
-        ARTIFACT_DIR,
-        "confusion_matrix.png"
+    mlflow.log_artifact(
+        "artifacts/metrics.json"
     )
 
-    plt.savefig(
-        filepath,
-        dpi=300,
-        bbox_inches="tight"
+    # ==========================================
+    # Save Model
+    # ==========================================
+
+    mlflow.sklearn.log_model(
+        sk_model=best_model,
+        artifact_path="model"
     )
 
-    plt.close()
-
-    return filepath
-
-
-# =====================================================
-# Main
-# =====================================================
-
-def main():
-    create_folder()
-    df = load_dataset()
-    X_train, X_test, y_train, y_test = split_dataset(df)
-    with mlflow.start_run():
-        model = build_model()
-        model = train(
-            model,
-            X_train,
-            y_train
-        )
-
-        prediction, metrics = evaluate(
-            model,
-            X_test,
-            y_test
-        )
-
-        model_path = save_model(model)
-        metric_path = save_metrics(metrics)
-        cm_path = save_confusion_matrix(
-            y_test,
-            prediction
-        )
-
-        # Manual Logging Metrics
-
-        for key, value in metrics.items():
-            mlflow.log_metric(key, value)
-
-        # Manual Logging Artifacts
-
-        mlflow.log_artifact(model_path)
-        mlflow.log_artifact(metric_path)
-        mlflow.log_artifact(cm_path)
-        print("\n")
-        print("=" * 60)
-        print("Training Finished")
-        print("=" * 60)
-
-        for k, v in metrics.items():
-            print(f"{k:<12}: {v:.4f}")
-
-        print("=" * 60)
-
-
-if __name__ == "__main__":
-
-    main()
+    print("="*50)
+    print("Best Parameter")
+    print(search.best_params_)
+    print("="*50)
+    print("Accuracy :",accuracy)
+    print("Precision:",precision)
+    print("Recall   :",recall)
+    print("F1 Score :",f1)
+    print("ROC AUC  :",roc)
+    print("="*50)
