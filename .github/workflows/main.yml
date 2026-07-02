@@ -1,11 +1,15 @@
 name: Retrain Model
 on:
   push:
-    branches: 
+    branches:
+      - master
+
+  pull_request:
+    branches:
       - master
 
   workflow_dispatch:
-  
+
 jobs:
   train:
     runs-on: ubuntu-latest

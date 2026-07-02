@@ -1,8 +1,7 @@
 name: Diabetes_RF
+
 conda_env: conda.yaml
+
 entry_points:
   main:
-    parameters:
-      data_path: {type: str, default: dataset/preprocessed_diabetes_data.csv}
-    command: >
-      python modelling.py --data_path {data_path}
+    command: python modelling.py
