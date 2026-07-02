@@ -1,23 +1,4 @@
-"""
-modelling.py
 
-Training Random Forest menggunakan MLflow Tracking
-Dataset : preprocessed_diabetes_data.csv
-
-Menjalankan:
-python modelling.py
-
-atau
-
-python modelling.py \
-    --data_path dataset/preprocessed_diabetes_data.csv
-
-atau
-
-mlflow run .
-"""
-
-import argparse
 import json
 import os
 import warnings
@@ -42,25 +23,11 @@ from sklearn.model_selection import train_test_split
 
 warnings.filterwarnings("ignore")
 
-
-# =====================================================
-# Argument Parser
-# =====================================================
-
-parser = argparse.ArgumentParser()
-parser.add_argument(
-    "--data_path",
-    type=str,
-    default="dataset/preprocessed_diabetes_data.csv",
-    help="Path dataset hasil preprocessing",
-)
-
-args = parser.parse_args()
-
 # =====================================================
 # Konstanta
 # =====================================================
 
+DATASET_PATH = "dataset/preprocessed_diabetes_data.csv"
 TARGET = "Diabetes"
 RANDOM_STATE = 42
 ARTIFACT_DIR = "artifacts"
@@ -69,8 +36,14 @@ ARTIFACT_DIR = "artifacts"
 # MLflow Configuration
 # =====================================================
 
-mlflow.set_tracking_uri("file:./mlruns")
-mlflow.set_experiment("Diabetes_Experiment")
+# Untuk MLflow lokal
+# mlflow.set_tracking_uri("file:./mlruns")
+
+# Jika menggunakan MLflow Server, gunakan baris berikut
+mlflow.set_tracking_uri("http://127.0.0.1:5000")
+
+mlflow.set_experiment("Workflow_Diabetes_Experiment")
+
 mlflow.sklearn.autolog()
 
 # =====================================================
@@ -80,16 +53,22 @@ mlflow.sklearn.autolog()
 def create_folder():
     os.makedirs(ARTIFACT_DIR, exist_ok=True)
 
+
 # =====================================================
 # Load Dataset
 # =====================================================
 
-def load_dataset(path):
-    print("=" * 50)
+def load_dataset():
+    print("=" * 60)
     print("Loading Dataset")
-    print("=" * 50)
+    print("=" * 60)
 
-    df = pd.read_csv(path)
+    if not os.path.exists(DATASET_PATH):
+        raise FileNotFoundError(
+            f"Dataset tidak ditemukan: {DATASET_PATH}"
+        )
+
+    df = pd.read_csv(DATASET_PATH)
     print(f"Dataset Shape : {df.shape}")
 
     return df
@@ -111,14 +90,19 @@ def split_dataset(df):
         stratify=y,
     )
 
+
 # =====================================================
 # Build Model
 # =====================================================
 
 def build_model():
     return RandomForestClassifier(
-        random_state=RANDOM_STATE
+        n_estimators=200,
+        max_depth=10,
+        random_state=RANDOM_STATE,
+        n_jobs=-1
     )
+
 
 # =====================================================
 # Training
@@ -136,27 +120,23 @@ def train(model, X_train, y_train):
 
 def evaluate(model, X_test, y_test):
     prediction = model.predict(X_test)
-    accuracy = accuracy_score(
-        y_test,
-        prediction,
-    )
-
+    accuracy = accuracy_score(y_test, prediction)
     precision = precision_score(
         y_test,
         prediction,
-        average="weighted",
+        average="weighted"
     )
 
     recall = recall_score(
         y_test,
         prediction,
-        average="weighted",
+        average="weighted"
     )
 
     f1 = f1_score(
         y_test,
         prediction,
-        average="weighted",
+        average="weighted"
     )
 
     print("\nClassification Report\n")
@@ -172,7 +152,7 @@ def evaluate(model, X_test, y_test):
         "accuracy": accuracy,
         "precision": precision,
         "recall": recall,
-        "f1_score": f1,
+        "f1_score": f1
     }
 
     return prediction, metrics
@@ -191,10 +171,11 @@ def save_metrics(metrics):
         json.dump(
             metrics,
             f,
-            indent=4,
+            indent=4
         )
 
     return filepath
+
 
 # =====================================================
 # Save Model
@@ -206,21 +187,22 @@ def save_model(model):
         "model.pkl"
     )
 
-    joblib.dump(model, filepath)
+    joblib.dump(
+        model,
+        filepath
+    )
 
     return filepath
+
 
 # =====================================================
 # Save Confusion Matrix
 # =====================================================
 
-def save_confusion_matrix(
-    y_test,
-    prediction,
-):
+def save_confusion_matrix(y_test, prediction):
     cm = confusion_matrix(
         y_test,
-        prediction,
+        prediction
     )
 
     disp = ConfusionMatrixDisplay(
@@ -237,7 +219,7 @@ def save_confusion_matrix(
     plt.savefig(
         filepath,
         dpi=300,
-        bbox_inches="tight",
+        bbox_inches="tight"
     )
 
     plt.close()
@@ -251,62 +233,50 @@ def save_confusion_matrix(
 
 def main():
     create_folder()
-    df = load_dataset(args.data_path)
+    df = load_dataset()
     X_train, X_test, y_train, y_test = split_dataset(df)
-
     with mlflow.start_run():
         model = build_model()
-        train(
+        model = train(
             model,
             X_train,
-            y_train,
+            y_train
         )
 
         prediction, metrics = evaluate(
             model,
             X_test,
-            y_test,
+            y_test
         )
 
         model_path = save_model(model)
         metric_path = save_metrics(metrics)
         cm_path = save_confusion_matrix(
             y_test,
-            prediction,
+            prediction
         )
 
-        # Manual Logging
-        mlflow.log_metric(
-            "accuracy",
-            metrics["accuracy"],
-        )
+        # Manual Logging Metrics
 
-        mlflow.log_metric(
-            "precision",
-            metrics["precision"],
-        )
+        for key, value in metrics.items():
+            mlflow.log_metric(key, value)
 
-        mlflow.log_metric(
-            "recall",
-            metrics["recall"],
-        )
-
-        mlflow.log_metric(
-            "f1_score",
-            metrics["f1_score"],
-        )
+        # Manual Logging Artifacts
 
         mlflow.log_artifact(model_path)
         mlflow.log_artifact(metric_path)
         mlflow.log_artifact(cm_path)
         print("\n")
-        print("=" * 50)
+        print("=" * 60)
         print("Training Finished")
-        print("=" * 50)
+        print("=" * 60)
+
         for k, v in metrics.items():
             print(f"{k:<12}: {v:.4f}")
-        print("=" * 50)
+
+        print("=" * 60)
 
 
 if __name__ == "__main__":
+
     main()
