@@ -1,0 +1,23 @@
+artifact_path: /home/runner/work/workflow-ci/workflow-ci/MLProject/mlruns/1/models/m-18f5e70e9ab54f0e98871b4b61781618/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.skops
+    predict_fn: predict
+    python_version: 3.12.13
+  sklearn:
+    code: null
+    pickled_model: model.skops
+    serialization_format: skops
+    sklearn_version: 1.9.0
+    skops_trusted_types: null
+mlflow_version: 3.14.0
+model_id: m-18f5e70e9ab54f0e98871b4b61781618
+model_size_bytes: 26077304
+model_uuid: m-18f5e70e9ab54f0e98871b4b61781618
+prompts: null
+run_id: 0f2c1fbcd17543cf9780ff371d48cf84
+utc_time_created: '2026-07-02 18:59:41.625766'
